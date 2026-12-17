@@ -4,11 +4,10 @@
   "name": "LeetCode GitHub Sync",
   "version": "0.1.0",
   "description": "Automatically sync LeetCode submissions to GitHub.",
-  "permissions": [
-    "storage"
-  ],
+  "permissions": ["storage"],
   "host_permissions": [
-    "https://leetcode.com/*"
+    "https://leetcode.com/*",
+    "https://api.github.com/*"
   ],
   "action": {
     "default_popup": "popup/index.html"
