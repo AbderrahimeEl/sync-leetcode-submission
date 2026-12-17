@@ -17,45 +17,57 @@ const defaults: Settings = {
 
 
 async function initialize() {
-  const stored = await chrome.storage.local.get<Settings>([
-    'enabled',
-    'includeFailed',
-    'githubToken',
-    'repository'
-  ])
+  try {
+    const stored = await chrome.storage.local.get<Settings>([
+      'enabled',
+      'includeFailed',
+      'githubToken',
+      'repository'
+    ])
 
-  const settings: Settings = {
-    enabled: stored.enabled ?? defaults.enabled,
-    includeFailed: stored.includeFailed ?? defaults.includeFailed,
-    githubToken: stored.githubToken ?? defaults.githubToken,
-    repository: stored.repository ?? defaults.repository
+    const settings: Settings = {
+      enabled: stored.enabled ?? defaults.enabled,
+      includeFailed: stored.includeFailed ?? defaults.includeFailed,
+      githubToken: stored.githubToken ?? defaults.githubToken,
+      repository: stored.repository ?? defaults.repository
+    }
+
+    document.querySelector<HTMLInputElement>('#enabled')!.checked =
+      settings.enabled
+
+    document.querySelector<HTMLInputElement>('#include-failed')!.checked =
+      settings.includeFailed
+
+    document.querySelector<HTMLInputElement>('#token')!.value =
+      settings.githubToken
+
+    document.querySelector<HTMLInputElement>('#repository')!.value =
+      settings.repository
+
+    document.querySelector('#status')!.textContent = 'Settings loaded.'
+  } catch {
+    document.querySelector('#status')!.textContent =
+      'Unable to load settings.'
   }
-
-  document.querySelector<HTMLInputElement>('#enabled')!.checked =
-    settings.enabled
-
-  document.querySelector<HTMLInputElement>('#include-failed')!.checked =
-    settings.includeFailed
-
-  document.querySelector<HTMLInputElement>('#token')!.value =
-    settings.githubToken
-
-  document.querySelector<HTMLInputElement>('#repository')!.value =
-    settings.repository
 }
 
 
 async function saveSettings() {
-  const settings: Settings = {
-    enabled: document.querySelector<HTMLInputElement>('#enabled')!.checked,
-    includeFailed: document.querySelector<HTMLInputElement>('#include-failed')!.checked,
-    githubToken: document.querySelector<HTMLInputElement>('#token')!.value.trim(),
-    repository: document.querySelector<HTMLInputElement>('#repository')!.value.trim()
+  try {
+    const settings: Settings = {
+      enabled: document.querySelector<HTMLInputElement>('#enabled')!.checked,
+      includeFailed: document.querySelector<HTMLInputElement>('#include-failed')!.checked,
+      githubToken: document.querySelector<HTMLInputElement>('#token')!.value.trim(),
+      repository: document.querySelector<HTMLInputElement>('#repository')!.value.trim()
+    }
+
+    await chrome.storage.local.set<Settings>(settings)
+
+    document.querySelector('#status')!.textContent = 'Settings saved!'
+  } catch {
+    document.querySelector('#status')!.textContent =
+      'Unable to save settings.'
   }
-
-  await chrome.storage.local.set<Settings>(settings)
-
-  document.querySelector('#status')!.textContent = 'Settings saved!'
 }
 
 document.querySelector<HTMLDivElement>('#app')!.innerHTML = `

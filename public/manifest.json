@@ -10,7 +10,7 @@
     "https://api.github.com/*"
   ],
   "action": {
-    "default_popup": "popup/index.html"
+    "default_popup": "src/popup/index.html"
   },
   "background": {
     "service_worker": "background.js",
