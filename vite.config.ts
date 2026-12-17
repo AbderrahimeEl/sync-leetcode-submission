@@ -7,8 +7,8 @@ export default defineConfig({
   build: {
     rollupOptions: {
       input: {
-        popup: resolve(__dirname, 'src/popup/index.html'),
-        background: resolve(__dirname, 'src/background.ts'),
+        popup: resolve(import.meta.dirname, 'src/popup/index.html'),
+        background: resolve(import.meta.dirname, 'src/background.ts'),
       },
       output: {
         entryFileNames: '[name].js',
