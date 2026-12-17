@@ -1,0 +1,29 @@
+
+body {
+  width: 280px;
+  padding: 16px;
+  font-family: Arial, sans-serif;
+}
+
+main {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+h2 {
+  font-size: 17px;
+  margin: 0;
+}
+
+label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#status {
+  color: #16a34a;
+  font-size: 12px;
+  margin-bottom: 0;
+}

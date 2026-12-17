@@ -1,0 +1,20 @@
+
+{
+  "manifest_version": 3,
+  "name": "LeetCode GitHub Sync",
+  "version": "0.1.0",
+  "description": "Automatically sync LeetCode submissions to GitHub.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "https://leetcode.com/*"
+  ],
+  "action": {
+    "default_popup": "popup/index.html"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  }
+}
