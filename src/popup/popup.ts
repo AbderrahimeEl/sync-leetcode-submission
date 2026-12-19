@@ -1,12 +1,6 @@
 
 import './popup.css'
-
-interface Settings {
-  enabled: boolean
-  includeFailed: boolean
-  githubToken: string
-  repository: string
-}
+import type { Settings } from '../types'
 
 const defaults: Settings = {
   enabled: true,
@@ -15,16 +9,38 @@ const defaults: Settings = {
   repository: ''
 }
 
+interface PopupStorage extends Partial<Settings> {
+  lastSync?: {
+    message?: string
+    ok?: boolean
+  }
+}
+
+function getElement<T extends HTMLElement>(selector: string): T {
+  const element = document.querySelector<T>(selector)
+  if (!element) throw new Error(`Missing popup element: ${selector}`)
+  return element
+}
+
+function showStatus(message: string, success: boolean) {
+  const status = getElement<HTMLParagraphElement>('#status')
+  status.textContent = message
+  status.style.color = success ? '#15803d' : '#b91c1c'
+}
+
+function errorMessage(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback
+}
 
 async function initialize() {
   try {
-    const stored = await chrome.storage.local.get<Settings>([
+    const stored = await chrome.storage.local.get<PopupStorage>([
       'enabled',
       'includeFailed',
       'githubToken',
-      'repository'
+      'repository',
+      'lastSync'
     ])
-
     const settings: Settings = {
       enabled: stored.enabled ?? defaults.enabled,
       includeFailed: stored.includeFailed ?? defaults.includeFailed,
@@ -32,57 +48,37 @@ async function initialize() {
       repository: stored.repository ?? defaults.repository
     }
 
-    document.querySelector<HTMLInputElement>('#enabled')!.checked =
-      settings.enabled
-
-    document.querySelector<HTMLInputElement>('#include-failed')!.checked =
+    getElement<HTMLInputElement>('#enabled').checked = settings.enabled
+    getElement<HTMLInputElement>('#include-failed').checked =
       settings.includeFailed
-
-    document.querySelector<HTMLInputElement>('#token')!.value =
-      settings.githubToken
-
-    document.querySelector<HTMLInputElement>('#repository')!.value =
-      settings.repository
-
-    const savedStatus = document.querySelector('#status')!
-    const { lastSync } = await chrome.storage.local.get<{
-      lastSync?: { message?: string; ok?: boolean }
-    }>('lastSync')
-    savedStatus.textContent = lastSync?.message ?? 'Settings loaded.'
-    savedStatus.setAttribute(
-      'style',
-      `color: ${lastSync?.ok === false ? '#b91c1c' : '#15803d'}`
+    getElement<HTMLInputElement>('#token').value = settings.githubToken
+    getElement<HTMLInputElement>('#repository').value = settings.repository
+    showStatus(
+      stored.lastSync?.message ?? 'Settings loaded.',
+      stored.lastSync?.ok !== false
     )
-  } catch {
-    const status = document.querySelector('#status')!
-    status.textContent = 'Unable to load settings.'
-    status.setAttribute('style', 'color: #b91c1c')
+  } catch (error: unknown) {
+    showStatus(errorMessage(error, 'Unable to load settings.'), false)
   }
 }
-
 
 async function saveSettings() {
   try {
     const settings: Settings = {
-      enabled: document.querySelector<HTMLInputElement>('#enabled')!.checked,
-      includeFailed: document.querySelector<HTMLInputElement>('#include-failed')!.checked,
-      githubToken: document.querySelector<HTMLInputElement>('#token')!.value.trim(),
-      repository: document.querySelector<HTMLInputElement>('#repository')!.value.trim()
+      enabled: getElement<HTMLInputElement>('#enabled').checked,
+      includeFailed: getElement<HTMLInputElement>('#include-failed').checked,
+      githubToken: getElement<HTMLInputElement>('#token').value.trim(),
+      repository: getElement<HTMLInputElement>('#repository').value.trim()
     }
 
     await chrome.storage.local.set<Settings>(settings)
-
-    const status = document.querySelector('#status')!
-    status.textContent = 'Settings saved!'
-    status.setAttribute('style', 'color: #15803d')
-  } catch {
-    const status = document.querySelector('#status')!
-    status.textContent = 'Unable to save settings.'
-    status.setAttribute('style', 'color: #b91c1c')
+    showStatus('Settings saved!', true)
+  } catch (error: unknown) {
+    showStatus(errorMessage(error, 'Unable to save settings.'), false)
   }
 }
 
-document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
+getElement<HTMLDivElement>('#app').innerHTML = `
   <main>
     <h2>LeetCode GitHub Sync</h2>
 
@@ -113,6 +109,8 @@ document.querySelector<HTMLDivElement>('#app')!.innerHTML = `
   </main>
 `
 
-document.querySelector('#save')!.addEventListener('click', saveSettings)
+getElement<HTMLButtonElement>('#save').addEventListener('click', () => {
+  void saveSettings()
+})
 
-initialize()
+void initialize()

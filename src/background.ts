@@ -1,25 +1,5 @@
-interface Settings {
-  enabled: boolean
-  includeFailed: boolean
-  githubToken: string
-  repository: string
-}
-
-interface Submission {
-  titleSlug: string
-  lang: string
-  code: string
-  submissionId: string
-  verdict: string
-  difficulty: 'Easy' | 'Medium' | 'Hard'
-  runtimeDisplay?: string
-  memoryDisplay?: string
-}
-
-interface SyncMessage {
-  type: string
-  submission?: Submission
-}
+import { isSubmission } from './submission'
+import type { Settings, Submission, SyncMessage } from './types'
 
 interface GithubRepository {
   default_branch: string
@@ -29,6 +9,12 @@ interface GithubFile {
   sha: string
   content: string
   encoding: string
+}
+
+interface RepositoryTarget {
+  owner: string
+  name: string
+  apiPath: string
 }
 
 const extensions: Record<string, string> = {
@@ -54,27 +40,6 @@ const extensions: Record<string, string> = {
   mssql: 'sql',
   oraclesql: 'sql',
   bash: 'sh'
-}
-
-function isSubmission(value: unknown): value is Submission {
-  if (!value || typeof value !== 'object') return false
-  const submission = value as Record<string, unknown>
-  return (
-    typeof submission.titleSlug === 'string' &&
-    /^[a-z0-9-]+$/.test(submission.titleSlug) &&
-    typeof submission.lang === 'string' &&
-    typeof submission.code === 'string' &&
-    submission.code.length > 0 &&
-    typeof submission.submissionId === 'string' &&
-    typeof submission.verdict === 'string' &&
-    (submission.difficulty === 'Easy' ||
-      submission.difficulty === 'Medium' ||
-      submission.difficulty === 'Hard') &&
-    (submission.runtimeDisplay === undefined ||
-      typeof submission.runtimeDisplay === 'string') &&
-    (submission.memoryDisplay === undefined ||
-      typeof submission.memoryDisplay === 'string')
-  )
 }
 
 function encodeBase64(value: string): string {
@@ -144,6 +109,101 @@ async function recordSuccessfulSync(
   })
 }
 
+function parseRepository(repository: string): RepositoryTarget {
+  const parts = repository.trim().replace(/\.git$/i, '').split('/')
+  if (
+    parts.length !== 2 ||
+    parts.some((part) => !/^[A-Za-z0-9_.-]+$/.test(part))
+  ) {
+    throw new Error('Enter the repository as owner/repository in extension settings.')
+  }
+
+  const [owner, name] = parts
+  return {
+    owner,
+    name,
+    apiPath: `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`
+  }
+}
+
+function solutionPath(submission: Submission): string {
+  const language = submission.lang.toLowerCase()
+  const extension =
+    extensions[language] ?? (language.replace(/[^a-z0-9]/g, '') || 'txt')
+  return `solutions/${submission.difficulty}/${submission.titleSlug}.${extension}`
+}
+
+async function getDefaultBranch(
+  repositoryPath: string,
+  token: string
+): Promise<string> {
+  const response = await githubRequest(repositoryPath, token)
+  if (!response.ok) {
+    throw new Error(await responseError(response))
+  }
+
+  const repository = (await response.json()) as GithubRepository
+  if (!repository.default_branch) {
+    throw new Error('GitHub did not return a default branch for this repository.')
+  }
+  return repository.default_branch
+}
+
+async function readExistingSolution(
+  contentPath: string,
+  branch: string,
+  token: string
+): Promise<GithubFile | undefined> {
+  const response = await githubRequest(
+    `${contentPath}?ref=${encodeURIComponent(branch)}`,
+    token
+  )
+
+  if (response.ok) return (await response.json()) as GithubFile
+  if (response.status === 404) return undefined
+  throw new Error(await responseError(response))
+}
+
+function commitMessage(
+  submission: Submission,
+  existing: boolean,
+  submissionNumber: number
+): string {
+  const details = [
+    submission.verdict,
+    ...(submission.runtimeDisplay
+      ? [`Time: ${submission.runtimeDisplay}`]
+      : []),
+    ...(submission.memoryDisplay
+      ? [`Space: ${submission.memoryDisplay}`]
+      : []),
+    `Submission #${submissionNumber}`
+  ].join(' | ')
+  return `${existing ? 'Update' : 'Add'} ${submission.titleSlug} | ${details}`
+}
+
+async function writeSolution(
+  contentPath: string,
+  token: string,
+  branch: string,
+  submission: Submission,
+  existing: GithubFile | undefined,
+  message: string
+): Promise<void> {
+  const response = await githubRequest(contentPath, token, {
+    method: 'PUT',
+    body: JSON.stringify({
+      message,
+      content: encodeBase64(submission.code),
+      branch,
+      ...(existing ? { sha: existing.sha } : {})
+    })
+  })
+  if (!response.ok) {
+    throw new Error(await responseError(response))
+  }
+}
+
 async function syncSubmission(submission: Submission): Promise<string> {
   const settings = await chrome.storage.local.get<Settings>([
     'enabled',
@@ -161,82 +221,36 @@ async function syncSubmission(submission: Submission): Promise<string> {
     throw new Error('Add a GitHub token in the extension settings.')
   }
 
-  const repository = settings.repository.trim().replace(/\.git$/i, '')
-  const repositoryParts = repository.split('/')
-  if (
-    repositoryParts.length !== 2 ||
-    repositoryParts.some((part) => !/^[A-Za-z0-9_.-]+$/.test(part))
-  ) {
-    throw new Error('Enter the repository as owner/repository in extension settings.')
-  }
-
-  const [owner, repo] = repositoryParts
-  const repositoryPath = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`
-  const repositoryResponse = await githubRequest(repositoryPath, settings.githubToken)
-  if (!repositoryResponse.ok) {
-    throw new Error(await responseError(repositoryResponse))
-  }
-  const repositoryInfo =
-    (await repositoryResponse.json()) as GithubRepository
-  if (!repositoryInfo.default_branch) {
-    throw new Error('GitHub did not return a default branch for this repository.')
-  }
-
-  const language = submission.lang.toLowerCase()
-  const extension =
-    extensions[language] ?? (language.replace(/[^a-z0-9]/g, '') || 'txt')
-  const filePath = `solutions/${submission.difficulty}/${submission.titleSlug}.${extension}`
-  const contentPath = `${repositoryPath}/contents/${filePath
+  const repository = parseRepository(settings.repository)
+  const branch = await getDefaultBranch(repository.apiPath, settings.githubToken)
+  const filePath = solutionPath(submission)
+  const contentPath = `${repository.apiPath}/contents/${filePath
     .split('/')
     .map(encodeURIComponent)
     .join('/')}`
-  const branch = repositoryInfo.default_branch
-  const query = `?ref=${encodeURIComponent(branch)}`
-  const existingResponse = await githubRequest(
-    `${contentPath}${query}`,
+  const existing = await readExistingSolution(
+    contentPath,
+    branch,
     settings.githubToken
   )
-
-  let existing: GithubFile | undefined
-  if (existingResponse.ok) {
-    existing = (await existingResponse.json()) as GithubFile
-    if (
-      existing.encoding === 'base64' &&
-      decodeBase64(existing.content) === submission.code
-    ) {
-      return `${submission.titleSlug} is already up to date on GitHub.`
-    }
-  } else if (existingResponse.status !== 404) {
-    throw new Error(await responseError(existingResponse))
+  if (
+    existing?.encoding === 'base64' &&
+    decodeBase64(existing.content) === submission.code
+  ) {
+    return `${submission.titleSlug} is already up to date on GitHub.`
   }
 
   const submissionNumber = await nextSuccessfulSyncNumber(submission.titleSlug)
-  const commitDetails = [
-    submission.verdict,
-    ...(submission.runtimeDisplay
-      ? [`Time: ${submission.runtimeDisplay}`]
-      : []),
-    ...(submission.memoryDisplay
-      ? [`Space: ${submission.memoryDisplay}`]
-      : []),
-    `Submission #${submissionNumber}`
-  ].join(' | ')
-  const commitMessage = `${existing ? 'Update' : 'Add'} ${submission.titleSlug} | ${commitDetails}`
-  const writeResponse = await githubRequest(`${contentPath}`, settings.githubToken, {
-    method: 'PUT',
-    body: JSON.stringify({
-      message: commitMessage,
-      content: encodeBase64(submission.code),
-      branch,
-      ...(existing ? { sha: existing.sha } : {})
-    })
-  })
-  if (!writeResponse.ok) {
-    throw new Error(await responseError(writeResponse))
-  }
-
+  await writeSolution(
+    contentPath,
+    settings.githubToken,
+    branch,
+    submission,
+    existing,
+    commitMessage(submission, Boolean(existing), submissionNumber)
+  )
   await recordSuccessfulSync(submission.titleSlug, submissionNumber)
-  return `${submission.titleSlug} solution committed to ${owner}/${repo}.`
+  return `${submission.titleSlug} solution committed to ${repository.owner}/${repository.name}.`
 }
 
 let syncQueue = Promise.resolve()

@@ -1,3 +1,5 @@
+import type { Difficulty, Submission } from './types'
+
 interface SubmissionDetails {
   code: string
   timestamp: number
@@ -51,7 +53,11 @@ function csrfToken(): string {
   return match?.[1] ?? ''
 }
 
-async function getProblemDifficulty(titleSlug: string): Promise<string> {
+async function requestGraphQL<T>(
+  query: string,
+  variables: Record<string, string | number>,
+  requestName: string
+): Promise<T> {
   const response = await nativeFetch('/graphql/', {
     method: 'POST',
     credentials: 'include',
@@ -60,24 +66,33 @@ async function getProblemDifficulty(titleSlug: string): Promise<string> {
       'x-csrftoken': csrfToken()
     },
     body: JSON.stringify({
-      query: difficultyQuery,
-      variables: { titleSlug }
+      query,
+      variables
     })
   })
 
   if (!response.ok) {
-    throw new Error(`LeetCode returned ${response.status} for problem difficulty.`)
+    throw new Error(`LeetCode returned ${response.status} for ${requestName}.`)
   }
 
   const result = (await response.json()) as {
-    data?: { question?: { difficulty?: string | null } | null }
+    data?: T
     errors?: Array<{ message?: string }>
   }
   if (result.errors?.length) {
     throw new Error(result.errors[0]?.message ?? 'LeetCode GraphQL request failed.')
   }
+  if (!result.data) {
+    throw new Error(`LeetCode returned no data for ${requestName}.`)
+  }
+  return result.data
+}
 
-  const difficulty = result.data?.question?.difficulty
+async function getProblemDifficulty(titleSlug: string): Promise<Difficulty> {
+  const data = await requestGraphQL<{
+    question?: { difficulty?: string | null } | null
+  }>(difficultyQuery, { titleSlug }, 'problem difficulty')
+  const difficulty = data.question?.difficulty
   if (difficulty !== 'Easy' && difficulty !== 'Medium' && difficulty !== 'Hard') {
     throw new Error(`LeetCode returned an invalid difficulty for ${titleSlug}.`)
   }
@@ -100,31 +115,14 @@ function announceSubmissionStarted(submissionId: string) {
 async function getSubmissionDetails(
   submissionId: string
 ): Promise<SubmissionDetails | undefined> {
-  const response = await nativeFetch('/graphql/', {
-    method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-csrftoken': csrfToken()
-    },
-    body: JSON.stringify({
-      query: submissionQuery,
-      variables: { submissionId: Number(submissionId) }
-    })
-  })
-
-  if (!response.ok) {
-    throw new Error(`LeetCode returned ${response.status} for submission details.`)
-  }
-
-  const result = (await response.json()) as {
-    data?: { submissionDetails?: SubmissionDetails | null }
-    errors?: Array<{ message?: string }>
-  }
-  if (result.errors?.length) {
-    throw new Error(result.errors[0]?.message ?? 'LeetCode GraphQL request failed.')
-  }
-  return result.data?.submissionDetails ?? undefined
+  const data = await requestGraphQL<{
+    submissionDetails?: SubmissionDetails | null
+  }>(
+    submissionQuery,
+    { submissionId: Number(submissionId) },
+    'submission details'
+  )
+  return data.submissionDetails ?? undefined
 }
 
 function retrySubmission(
@@ -169,24 +167,25 @@ async function collectSubmission(
 
     const difficulty = await getProblemDifficulty(submission.question.titleSlug)
     completed.add(submissionId)
+    const solution: Submission = {
+      submissionId,
+      titleSlug: submission.question.titleSlug,
+      lang: submission.lang.name,
+      code: submission.code,
+      verdict:
+        submission.statusCode === 10
+          ? 'Accepted'
+          : `Failed (status ${submission.statusCode})`,
+      difficulty,
+      ...(submission.runtimeDisplay
+        ? { runtimeDisplay: submission.runtimeDisplay }
+        : {}),
+      ...(submission.memoryDisplay
+        ? { memoryDisplay: submission.memoryDisplay }
+        : {})
+    }
     announce('submission', {
-      submission: {
-        submissionId,
-        titleSlug: submission.question.titleSlug,
-        lang: submission.lang.name,
-        code: submission.code,
-        verdict:
-          submission.statusCode === 10
-            ? 'Accepted'
-            : `Failed (status ${submission.statusCode})`,
-        difficulty,
-        ...(submission.runtimeDisplay
-          ? { runtimeDisplay: submission.runtimeDisplay }
-          : {}),
-        ...(submission.memoryDisplay
-          ? { memoryDisplay: submission.memoryDisplay }
-          : {})
-      }
+      submission: solution
     })
   } catch (error: unknown) {
     if (attempt < 10) {
@@ -207,17 +206,23 @@ async function inspectCheckResponse(
 ): Promise<void> {
   try {
     const result = (await response.clone().json()) as CheckResult
-    if (
-      result.state === 'SUCCESS' &&
-      typeof result.status_code === 'number' &&
-      terminalStatuses.has(result.status_code)
-    ) {
-      announceSubmissionStarted(submissionId)
-      void collectSubmission(submissionId)
-    }
+    handleCheckResult(result, submissionId)
   } catch {
     // Non-JSON responses are not LeetCode submission check results.
   }
+}
+
+function handleCheckResult(result: CheckResult, submissionId: string) {
+  if (
+    result.state !== 'SUCCESS' ||
+    typeof result.status_code !== 'number' ||
+    !terminalStatuses.has(result.status_code)
+  ) {
+    return
+  }
+
+  announceSubmissionStarted(submissionId)
+  void collectSubmission(submissionId)
 }
 
 const originalFetch = window.fetch
@@ -260,14 +265,7 @@ XMLHttpRequest.prototype.send = function (body) {
             this.responseType === 'json'
               ? (this.response as CheckResult)
               : (JSON.parse(this.responseText) as CheckResult)
-          if (
-            result.state === 'SUCCESS' &&
-            typeof result.status_code === 'number' &&
-            terminalStatuses.has(result.status_code)
-          ) {
-            announceSubmissionStarted(submissionId)
-            void collectSubmission(submissionId)
-          }
+          handleCheckResult(result, submissionId)
         } catch {
           // Non-JSON responses are not LeetCode submission check results.
         }
