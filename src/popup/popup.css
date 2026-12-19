@@ -20,6 +20,11 @@ label {
   font-size: 13px;
 }
 
+small {
+  color: #555;
+  font-size: 11px;
+}
+
 input:not([type="checkbox"]) {
   padding: 8px;
   border: 1px solid #ccc;

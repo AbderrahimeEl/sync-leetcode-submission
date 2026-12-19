@@ -9,6 +9,19 @@
     "https://leetcode.com/*",
     "https://api.github.com/*"
   ],
+  "content_scripts": [
+    {
+      "matches": ["https://leetcode.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://leetcode.com/*"],
+      "js": ["leetcode-bridge.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ],
   "action": {
     "default_popup": "src/popup/index.html"
   },
