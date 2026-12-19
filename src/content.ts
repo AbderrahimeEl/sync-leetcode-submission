@@ -4,6 +4,9 @@ interface SubmissionMessage {
   code: string
   submissionId: string
   verdict: string
+  difficulty: string
+  runtimeDisplay?: string
+  memoryDisplay?: string
 }
 
 interface BridgeMessage {
@@ -62,8 +65,27 @@ function isSubmissionMessage(value: unknown): value is SubmissionMessage {
     typeof submission.lang === 'string' &&
     typeof submission.code === 'string' &&
     typeof submission.submissionId === 'string' &&
-    typeof submission.verdict === 'string'
+    typeof submission.verdict === 'string' &&
+    typeof submission.difficulty === 'string' &&
+    (submission.runtimeDisplay === undefined ||
+      typeof submission.runtimeDisplay === 'string') &&
+    (submission.memoryDisplay === undefined ||
+      typeof submission.memoryDisplay === 'string')
   )
+}
+
+function reportExtensionError(error: unknown) {
+  const message =
+    error instanceof Error ? error.message : 'Extension communication failed.'
+  const contextInvalidated = message.includes('Extension context invalidated')
+  const statusMessage = contextInvalidated
+    ? 'The extension was reloaded. Refresh this LeetCode tab, then submit again.'
+    : `Sync failed: ${message}`
+
+  console.log('[LeetCode GitHub Sync] Extension communication failed.', {
+    message
+  })
+  showStatus(statusMessage)
 }
 
 window.addEventListener('message', (event: MessageEvent<unknown>) => {
@@ -98,18 +120,18 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
 
   if (data.type !== 'submission' || !isSubmissionMessage(data.submission)) return
 
-  void chrome.runtime
-    .sendMessage({
-      type: 'leetcode-github-sync:submission',
-      submission: data.submission
-    })
-    .then((response: SyncResponse | undefined) => {
-      showStatus(response?.message ?? 'Could not sync this submission.')
-    })
-    .catch((error: unknown) => {
-      const message =
-        error instanceof Error ? error.message : 'Extension communication failed.'
-      showStatus(`Sync failed: ${message}`)
-    })
+  try {
+    void chrome.runtime
+      .sendMessage({
+        type: 'leetcode-github-sync:submission',
+        submission: data.submission
+      })
+      .then((response: SyncResponse | undefined) => {
+        showStatus(response?.message ?? 'Could not sync this submission.')
+      })
+      .catch(reportExtensionError)
+  } catch (error: unknown) {
+    reportExtensionError(error)
+  }
 })
 

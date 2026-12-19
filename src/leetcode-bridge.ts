@@ -2,6 +2,8 @@ interface SubmissionDetails {
   code: string
   timestamp: number
   statusCode: number
+  runtimeDisplay?: string | null
+  memoryDisplay?: string | null
   lang: {
     name: string
   }
@@ -30,14 +32,56 @@ const submissionQuery = `
       code
       timestamp
       statusCode
+      runtimeDisplay
+      memoryDisplay
       lang { name }
       question { titleSlug }
+    }
+  }`
+
+const difficultyQuery = `
+  query questionDifficulty($titleSlug: String!) {
+    question(titleSlug: $titleSlug) {
+      difficulty
     }
   }`
 
 function csrfToken(): string {
   const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/)
   return match?.[1] ?? ''
+}
+
+async function getProblemDifficulty(titleSlug: string): Promise<string> {
+  const response = await nativeFetch('/graphql/', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-csrftoken': csrfToken()
+    },
+    body: JSON.stringify({
+      query: difficultyQuery,
+      variables: { titleSlug }
+    })
+  })
+
+  if (!response.ok) {
+    throw new Error(`LeetCode returned ${response.status} for problem difficulty.`)
+  }
+
+  const result = (await response.json()) as {
+    data?: { question?: { difficulty?: string | null } | null }
+    errors?: Array<{ message?: string }>
+  }
+  if (result.errors?.length) {
+    throw new Error(result.errors[0]?.message ?? 'LeetCode GraphQL request failed.')
+  }
+
+  const difficulty = result.data?.question?.difficulty
+  if (difficulty !== 'Easy' && difficulty !== 'Medium' && difficulty !== 'Hard') {
+    throw new Error(`LeetCode returned an invalid difficulty for ${titleSlug}.`)
+  }
+  return difficulty
 }
 
 function announce(type: string, payload?: Record<string, unknown>) {
@@ -123,6 +167,7 @@ async function collectSubmission(
       return
     }
 
+    const difficulty = await getProblemDifficulty(submission.question.titleSlug)
     completed.add(submissionId)
     announce('submission', {
       submission: {
@@ -133,7 +178,14 @@ async function collectSubmission(
         verdict:
           submission.statusCode === 10
             ? 'Accepted'
-            : `Failed (status ${submission.statusCode})`
+            : `Failed (status ${submission.statusCode})`,
+        difficulty,
+        ...(submission.runtimeDisplay
+          ? { runtimeDisplay: submission.runtimeDisplay }
+          : {}),
+        ...(submission.memoryDisplay
+          ? { memoryDisplay: submission.memoryDisplay }
+          : {})
       }
     })
   } catch (error: unknown) {
