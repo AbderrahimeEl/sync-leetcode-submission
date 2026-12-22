@@ -47,19 +47,13 @@ h2 {
   letter-spacing: -0.035em;
 }
 
-h2::before {
-  display: grid;
+.brand-logo {
+  display: block;
   width: 32px;
   height: 32px;
   flex: 0 0 32px;
-  place-items: center;
-  border-radius: 10px;
-  background: var(--accent-soft);
-  color: #9a6700;
-  content: "LC";
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: -0.04em;
+  border-radius: 8px;
+  object-fit: contain;
 }
 
 label {

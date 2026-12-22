@@ -80,7 +80,7 @@ async function saveSettings() {
 
 getElement<HTMLDivElement>('#app').innerHTML = `
   <main>
-    <h2>LeetCode GitHub Sync</h2>
+    <h2><img class="brand-logo" src="../../LOGO.png" alt="">LeetCode GitHub Sync</h2>
 
     <label>
       <input type="checkbox" id="enabled">
